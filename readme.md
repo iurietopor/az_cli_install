@@ -4,7 +4,8 @@
 This is a simple ansible playbook, that is used for **Azure CLI** installation, acording to [this page](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-linux?pivots=apt).
 
 Verified on:
-* Ubuntu-22.04
+* Ubuntu-22.04, 24.04, 26.04
+* Debian-13
 * kali-linux
 
 ### Pre-requirements

@@ -1,56 +1,66 @@
 ---
-  - name: Insatall and configure Azure-CLI
-    hosts: localhost
-    gather_facts: yes
-    become: no
-    vars:
-      keyring_dest: "/usr/share/keyrings/microsoft.gpg"
-      bashrc: "{{ ansible_env.HOME }}/.bashrc"
-      src_az_cli: "{{ ansible_env.PWD }}/source_az_cli.txt"
+- name: Install and configure Azure-CLI
+  hosts: localhost
+  gather_facts: true
+  become: false
+  vars:
+    keyring_dest: "/etc/apt/keyrings/microsoft.asc"
+    # Microsoft has no packages for these releases and recommends bookworm instead.
+    suite_overrides:
+      trixie: bookworm
+      kali-rolling: bookworm
+    distro_release: "{{ ansible_facts['distribution_release'] }}"
 
-    tasks:
-      - name: Insatall required pacages
-        apt:
-          pkg:
-            - ca-certificates
-            - curl
-            - apt-transport-https
-            - lsb-release
-            - gnupg
-          state: latest
-          update_cache: yes
-        become: yes
+  tasks:
+    # apt fails on two entries for one repository with different keys, so this precedes any update.
+    - name: Remove the old one-line repository entry
+      ansible.builtin.file:
+        path: /etc/apt/sources.list.d/azure-cli.list
+        state: absent
+      become: true
 
-      - name: Download the signed key to a new keyring
-        get_url:
-          url: https://packages.microsoft.com/keys/microsoft.asc
-          dest: "{{ keyring_dest }}"
-        become: yes
+    - name: Install required packages
+      ansible.builtin.apt:
+        pkg: ca-certificates
+        state: present
+        update_cache: true
+      become: true
 
-      - name: --dearmor old_key_format to new one
-        shell: cat "{{ keyring_dest }}" | gpg --dearmor | tee "{{ keyring_dest }}"
-        args:
-          executable: /bin/bash
-        become: yes
+    - name: Ensure the keyrings directory exists
+      ansible.builtin.file:
+        path: "{{ keyring_dest | dirname }}"
+        state: directory
+        mode: '0755'
+      become: true
 
-      - name: Add the Azure CLI software repository
-        shell: |
-          echo "deb [arch=$(dpkg --print-architecture) signed-by={{ keyring_dest }}] https://packages.microsoft.com/repos/azure-cli/ $(lsb_release -cs) main" | \
-          tee /etc/apt/sources.list.d/azure-cli.list 
-        args:
-          executable: /bin/bash
-        become: yes
+    - name: Download the Microsoft signing key
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/keys/microsoft.asc
+        dest: "{{ keyring_dest }}"
+        mode: '0644'
+      become: true
 
-      - name: Install Azure-CLI
-        apt:
-          pkg: azure-cli
-          state: latest
-          update_cache: yes
-        become: yes
+    - name: Get the package architecture
+      ansible.builtin.command: dpkg --print-architecture
+      register: dpkg_arch
+      changed_when: false
 
-      - name: Enable Azure CLI autocompletion to this terminal session
-        shell: source {{ ansible_env.HOME }}/.profile
-        args:
-          executable: /bin/bash
+    - name: Add the Azure CLI software repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/azure-cli.sources
+        content: |
+          Types: deb
+          URIs: https://packages.microsoft.com/repos/azure-cli/
+          Suites: {{ suite_overrides[distro_release] | default(distro_release) }}
+          Components: main
+          Architectures: {{ dpkg_arch.stdout }}
+          Signed-By: {{ keyring_dest }}
+        mode: '0644'
+      become: true
 
-# ```
+    - name: Install Azure-CLI
+      ansible.builtin.apt:
+        pkg: azure-cli
+        state: present
+        update_cache: true
+      become: true
